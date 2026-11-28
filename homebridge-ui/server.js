@@ -37,11 +37,19 @@ async function findAdbEndpointsViaCli(adb, targetIp) {
 }
 
 async function isAdbWorking(cmd) {
+  if (!cmd) {
+    return false;
+  }
   try {
-    await execAsync(`"${cmd}" --version`, { timeout: 2000 });
+    await execAsync(`"${cmd}" version`, { timeout: 3000 });
     return true;
   } catch {
-    return false;
+    try {
+      await execAsync(`"${cmd}" --version`, { timeout: 3000 });
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -50,7 +58,21 @@ async function tryAutoInstallAdb() {
     return;
   }
 
-  // 1. Alpine Linux (Docker container on Synology DSM)
+  // 1. Entware / opkg (Synology DSM native, QNAP, OpenWrt)
+  if (existsSync('/opt/bin/opkg') || existsSync('/bin/opkg')) {
+    try {
+      console.log('[ADBCast UI] Entware/opkg detected. Installing adb via opkg...');
+      const opkg = existsSync('/opt/bin/opkg') ? '/opt/bin/opkg' : 'opkg';
+      await execAsync(`${opkg} update && ${opkg} install adb`, { timeout: 60000 });
+      if ((await isAdbWorking('/opt/bin/adb')) || (await isAdbWorking('adb'))) {
+        return;
+      }
+    } catch (e) {
+      console.error('[ADBCast UI] opkg auto-install failed:', e.message);
+    }
+  }
+
+  // 2. Alpine Linux (Docker container on Synology DSM)
   if (existsSync('/etc/alpine-release')) {
     try {
       console.log('[ADBCast UI] Attempting to auto-install android-tools via apk...');
@@ -59,13 +81,15 @@ async function tryAutoInstallAdb() {
       } catch {
         await execAsync('apk add --no-cache android-tools', { timeout: 30000 });
       }
+      if ((await isAdbWorking('adb')) || (await isAdbWorking('/usr/bin/adb'))) {
+        return;
+      }
     } catch (e) {
       console.error('[ADBCast UI] apk auto-install failed:', e.message);
     }
-    return;
   }
 
-  // 2. Debian / Ubuntu
+  // 3. Debian / Ubuntu
   if (existsSync('/etc/debian_version')) {
     try {
       console.log('[ADBCast UI] Attempting to auto-install adb via apt-get...');
@@ -80,23 +104,46 @@ async function tryAutoInstallAdb() {
           { timeout: 60000 },
         );
       }
+      if ((await isAdbWorking('adb')) || (await isAdbWorking('/usr/bin/adb'))) {
+        return;
+      }
     } catch (e) {
       console.error('[ADBCast UI] apt-get auto-install failed:', e.message);
+    }
+  }
+
+  // 4. Arch Linux
+  if (existsSync('/etc/arch-release')) {
+    try {
+      console.log('[ADBCast UI] Arch Linux detected. Installing android-tools via pacman...');
+      try {
+        await execAsync('sudo -n pacman -S --noconfirm android-tools', { timeout: 60000 });
+      } catch {
+        await execAsync('pacman -S --noconfirm android-tools', { timeout: 60000 });
+      }
+    } catch (e) {
+      console.error('[ADBCast UI] pacman auto-install failed:', e.message);
     }
   }
 }
 
 let autoInstallAttempted = false;
 
-async function getAdbPath() {
+async function getAdbPath(customCandidate) {
   const localAdb = path.join(__dirname, '..', 'bin', 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb');
   const paths = [
+    customCandidate,
     localAdb,
-    '/usr/bin/adb',
+    '/opt/bin/adb',
+    '/opt/sbin/adb',
+    '/usr/syno/bin/adb',
+    '/var/packages/android-tools/target/bin/adb',
     '/usr/local/bin/adb',
+    '/usr/bin/adb',
+    '/bin/adb',
     '/opt/homebrew/bin/adb',
     'adb',
-  ];
+  ].filter(Boolean);
 
   for (const p of paths) {
     if (await isAdbWorking(p)) {
@@ -128,6 +175,7 @@ class PluginUiServer extends HomebridgePluginUiServer {
 
     // Check ADB status
     this.onRequest('/check-adb', this.checkAdb.bind(this));
+    this.onRequest('/verify-adb-path', this.verifyAdbPath.bind(this));
     // API endpoint for discovering devices
     this.onRequest('/discover', this.discoverDevices.bind(this));
     
@@ -172,6 +220,26 @@ class PluginUiServer extends HomebridgePluginUiServer {
   async debugWrite(payload) {
     writeFileSync('/tmp/hb_ui_debug.json', JSON.stringify(payload, null, 2));
     return { ok: true };
+  }
+
+  async verifyAdbPath(payload) {
+    const candidate = payload && payload.adbPath ? payload.adbPath.trim() : null;
+    const resolved = await getAdbPath(candidate);
+    if (resolved) {
+      let version = 'unknown';
+      try {
+        const { stdout } = await execAsync(`"${resolved}" version`, { timeout: 3000 });
+        const firstLine = stdout.split('\n')[0];
+        if (firstLine) {
+          version = firstLine.trim();
+        }
+      } catch { /* ignore */ }
+      return { success: true, adbPath: resolved, version };
+    }
+    return {
+      success: false,
+      error: 'ADB binary not found or not executable. Please verify the path or install android-tools.',
+    };
   }
 
   async checkAdb() {
@@ -277,16 +345,18 @@ class PluginUiServer extends HomebridgePluginUiServer {
   }
   
   async pairAdb(payload) {
-    const { ip, endpoint, pairingEndpoint, connectEndpoint, code } = payload;
+    const { ip, endpoint, pairingEndpoint, connectEndpoint, code, adbPath: customPath } = payload;
     let pairTarget = pairingEndpoint || endpoint;
     let connectTarget = connectEndpoint || pairingEndpoint || endpoint;
 
     try {
-      const adb = await getAdbPath();
+      const configAdb = (this.pluginConfig && this.pluginConfig[0] && this.pluginConfig[0].adbPath) || null;
+      const adb = await getAdbPath(customPath || configAdb);
       if (!adb) {
         return { 
           success: false, 
-          message: 'ADB is not installed on this system or container. You can skip ADB and continue setup.', 
+          requireAdbPath: true,
+          message: 'ADB is not installed or detected on this system or container. You can specify a custom path (e.g. /opt/bin/adb) or install android-tools.', 
         };
       }
 

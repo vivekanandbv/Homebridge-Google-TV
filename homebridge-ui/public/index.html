@@ -174,9 +174,29 @@
     <input type="text" class="form-control" id="adb-pin" placeholder="Enter 6-digit code from TV" maxlength="6" style="font-size: 18px; letter-spacing: 4px; text-align: center; font-weight: bold; max-width: 280px; margin: 0 auto;" />
   </div>
 
-  <!-- Collapsible Advanced Manual Ports -->
-  <div style="margin-bottom: 16px; text-align: center;">
+  <div id="adb-status-badge" style="display: none; text-align: center; margin-bottom: 12px; font-size: 12px;"></div>
+
+  <!-- Collapsible Advanced Manual Ports & Path -->
+  <div style="margin-bottom: 16px; display: flex; justify-content: center; gap: 16px;">
     <a href="javascript:void(0)" onclick="toggleAdvancedAdbPorts()" style="font-size: 12px; opacity: 0.7; text-decoration: underline;" id="toggle-adv-ports">⚙ Manual Ports (Advanced)</a>
+    <a href="javascript:void(0)" onclick="toggleAdbPathSection()" style="font-size: 12px; opacity: 0.7; text-decoration: underline;" id="toggle-adv-path">🔧 ADB Path & Help</a>
+  </div>
+
+  <div id="section-adb-path" style="display: none; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 6px; padding: 12px; margin-bottom: 14px; text-align: left;">
+    <div class="form-group mb-2">
+      <label for="custom-adb-path" style="font-size: 12px; opacity: 0.8; margin-bottom: 3px; display: block;">Custom ADB Binary Path (optional):</label>
+      <div style="display: flex; gap: 6px;">
+        <input type="text" class="form-control" id="custom-adb-path" placeholder="Auto-detected (e.g. /opt/bin/adb or /usr/bin/adb)" style="font-size: 13px;" />
+        <button class="btn btn-default" type="button" onclick="verifyCustomAdbPath()" id="btn-verify-adb" style="font-size: 12px; white-space: nowrap;">Verify ADB</button>
+      </div>
+      <small id="adb-verify-result" style="display: block; margin-top: 4px; font-size: 11px;"></small>
+    </div>
+    <div style="font-size: 11px; opacity: 0.75; line-height: 1.4; border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 8px; margin-top: 8px;">
+      <b>Installing ADB on your host:</b><br/>
+      • <b>Synology NAS (Native)</b>: If using Entware, run <code>opkg install adb</code> (installs to <code>/opt/bin/adb</code>).<br/>
+      • <b>Debian / Ubuntu / Raspberry Pi</b>: Run <code>sudo apt-get install -y android-tools-adb</code>.<br/>
+      • <b>Alpine / Docker</b>: Run <code>apk add android-tools</code>.
+    </div>
   </div>
 
   <div id="advanced-adb-ports" style="display: none; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 6px; padding: 12px; margin-bottom: 14px; text-align: left;">
@@ -594,6 +614,78 @@
     showStep('step-dashboard');
   }
 
+    function toggleAdbPathSection() {
+    const el = document.getElementById('section-adb-path');
+    if (el) {
+      el.style.display = el.style.display === 'none' ? 'block' : 'none';
+    }
+  }
+
+  async function checkAdbStatusForUi() {
+    const badge = document.getElementById('adb-status-badge');
+    const customInput = document.getElementById('custom-adb-path');
+    const savedPath = (pluginConfig[0] && pluginConfig[0].adbPath) || '';
+    if (customInput && !customInput.value && savedPath) {
+      customInput.value = savedPath;
+    }
+    try {
+      const res = await homebridge.request('/verify-adb-path', { adbPath: savedPath || undefined });
+      if (res.success) {
+        if (badge) {
+          badge.innerHTML = `<span style="color: #28a745; font-weight: 500;">✓ ADB Ready: <code>${res.adbPath}</code> (${res.version})</span>`;
+          badge.style.display = 'block';
+        }
+      } else {
+        if (badge) {
+          badge.innerHTML = `<span style="color: #ffc107; font-weight: 500;">⚠ ADB not detected. <a href="javascript:void(0)" onclick="toggleAdbPathSection()" style="color: #ffc107; text-decoration: underline;">Configure ADB Path or Install</a></span>`;
+          badge.style.display = 'block';
+        }
+      }
+    } catch { /* ignore */ }
+  }
+
+  async function verifyCustomAdbPath() {
+    const input = document.getElementById('custom-adb-path');
+    const resultEl = document.getElementById('adb-verify-result');
+    const btn = document.getElementById('btn-verify-adb');
+    const pathVal = input ? input.value.trim() : '';
+    
+    if (btn) {
+      btn.innerText = 'Verifying...';
+      btn.disabled = true;
+    }
+    if (resultEl) resultEl.innerText = '';
+    
+    try {
+      const res = await homebridge.request('/verify-adb-path', { adbPath: pathVal || undefined });
+      if (res.success) {
+        if (resultEl) {
+          resultEl.innerHTML = `<span style="color: #28a745;">✓ Verified executable: ${res.adbPath} (${res.version})</span>`;
+        }
+        if (pluginConfig[0]) {
+          pluginConfig[0].adbPath = pathVal;
+          await homebridge.updatePluginConfig(pluginConfig);
+        }
+        homebridge.toast.success('ADB binary verified and saved to configuration!');
+        checkAdbStatusForUi();
+      } else {
+        if (resultEl) {
+          resultEl.innerHTML = `<span style="color: #dc3545;">✗ ${res.error || 'ADB not executable at this path.'}</span>`;
+        }
+        homebridge.toast.error(res.error || 'Failed to verify ADB binary.');
+      }
+    } catch (e) {
+      if (resultEl) {
+        resultEl.innerHTML = `<span style="color: #dc3545;">✗ ${e.message}</span>`;
+      }
+      homebridge.toast.error(e.message, 'Verification Error');
+    }
+    if (btn) {
+      btn.innerText = 'Verify ADB';
+      btn.disabled = false;
+    }
+  }
+
   function toggleAdvancedAdbPorts() {
     const el = document.getElementById('advanced-adb-ports');
     if (el) {
@@ -764,21 +856,30 @@
     btn.disabled = true;
     
     try {
+      const customPath = document.getElementById('custom-adb-path') ? document.getElementById('custom-adb-path').value.trim() : '';
       const res = await homebridge.request('/pair-adb', {
         ip: currentDevice.ip,
         pairingEndpoint: pairingEndpoint,
         connectEndpoint: connectEndpoint,
-        code: pin
+        code: pin,
+        adbPath: customPath || undefined
       });
       if (res.success) {
         homebridge.toast.success('ADB Paired & Connected Successfully!');
         let devConf = allDevices.find(d => d.ip === currentDevice.ip);
         devConf.adbIpPort = res.activeEndpoint || connectEndpoint || `${currentDevice.ip}:5555`;
+        if (customPath && pluginConfig[0]) {
+          pluginConfig[0].adbPath = customPath;
+        }
         await homebridge.updatePluginConfig(pluginConfig);
         finishAndRestart();
       } else {
         if (res.requireManualPort) {
           document.getElementById('advanced-adb-ports').style.display = 'block';
+        }
+        if (res.requireAdbPath) {
+          const pathSec = document.getElementById('section-adb-path');
+          if (pathSec) pathSec.style.display = 'block';
         }
         homebridge.toast.error(res.message || 'ADB Pairing Failed', 'Pairing Error');
       }

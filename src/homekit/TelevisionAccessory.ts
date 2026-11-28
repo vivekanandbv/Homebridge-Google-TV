@@ -3,7 +3,7 @@ import { Service, PlatformAccessory } from 'homebridge';
 import { ADBCastPlatform } from '../platform.js';
 import { CastClient } from '../cast/CastClient.js';
 import { AndroidTVClient } from '../cast/AndroidTVClient.js';
-import { ADBClient, adbPath } from '../cast/ADBClient.js';
+import { ADBClient, adbPath, setCustomAdbPath } from '../cast/ADBClient.js';
 import { MediaStateManager } from '../cast/MediaStateManager.js';
 import { exec } from 'child_process';
 import { promisify } from 'util';
@@ -126,6 +126,10 @@ export class TelevisionAccessory {
     
     const cert = this.deviceConfig.cert || this.platform.config.cert;
     const adbIpPort = this.deviceConfig.adbIpPort || this.platform.config.adbIpPort;
+    const customAdb = this.deviceConfig.adbPath || this.platform.config.adbPath;
+    if (customAdb) {
+      setCustomAdbPath(customAdb);
+    }
 
     this.castClient = new CastClient(ip);
     this.androidTVClient = new AndroidTVClient(ip, this.platform.config.pairingCode, cert);

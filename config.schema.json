@@ -130,6 +130,12 @@
                   ]
                 }
               ]
+            },
+            "adbPath": {
+              "title": "Custom ADB Binary Path",
+              "type": "string",
+              "required": false,
+              "description": "Optional custom absolute path to the adb binary for this TV."
             }
           }
         }
@@ -145,6 +151,12 @@
         "type": "object",
         "required": false,
         "description": "Auto-filled after successful pairing."
+      },
+      "adbPath": {
+        "title": "Custom ADB Binary Path",
+        "type": "string",
+        "required": false,
+        "description": "Optional custom absolute path to the adb binary (e.g. /opt/bin/adb, /usr/bin/adb, or adb). Useful for native Synology NAS (Entware), custom Docker containers, or non-standard architectures."
       }
     }
   }

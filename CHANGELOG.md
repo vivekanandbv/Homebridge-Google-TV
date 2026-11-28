@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.3-beta.1] - 2026-11-28
+
+### Added
+- **Multi-Architecture ADB Auto-Installation (ARM / ARM64 / x86_64)**:
+  - Added automatic download and installation of modern static ADB binaries (AOSP v36.0.0 with `adb pair` support) for Linux ARM 32-bit (`arm`) and 64-bit (`arm64`), resolving missing ADB errors on native Synology NAS (e.g., DS218j) and Raspberry Pi platforms.
+  - Added package manager auto-detection and installation for Entware (`opkg install adb` on Synology / OpenWrt / QNAP), Arch Linux (`pacman`), Fedora/RHEL (`dnf`), and openSUSE (`zypper`), alongside existing Alpine (`apk`) and Debian/Ubuntu (`apt-get`) support.
+- **Configurable Custom ADB Binary Path**:
+  - Added `adbPath` configuration option in `config.schema.json` at both platform and device levels, allowing users on non-standard setups to specify their ADB path (e.g., `/opt/bin/adb` or `/usr/bin/adb`).
+- **Interactive ADB Verification in Settings UI**:
+  - Added real-time ADB status detection badge and collapsible "ADB Path & Help" section in the Homebridge Settings UI.
+  - Added "Verify ADB" button in the UI to validate any custom binary path with immediate feedback and auto-save.
+  - Added inline copy-paste installation instructions tailored for Synology DSM (Entware: `opkg install adb`), Debian/Ubuntu (`apt install android-tools-adb`), and Alpine/Docker (`apk add android-tools`).
+
+### Fixed
+- **ADB Command Version Probing**:
+  - Updated ADB executable validation across `postinstall.js`, `ADBInstaller.ts`, `ADBClient.ts`, and `server.js` to probe `adb version` first before `--version`, ensuring compatibility with distribution-packaged ADB binaries.
+  - Added multi-utility zip extraction fallbacks (`unzip`, `7z`, `python3 -m zipfile`, `python -m zipfile`) to handle minimal environments without `unzip` installed.
+
 ## [1.2.2] - 2026-11-13
 
 ### Fixed

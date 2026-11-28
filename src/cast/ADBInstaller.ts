@@ -10,9 +10,27 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const urls: Record<string, string> = {
   darwin: 'https://dl.google.com/android/repository/platform-tools-latest-darwin.zip',
-  linux: 'https://dl.google.com/android/repository/platform-tools-latest-linux.zip',
   win32: 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip',
 };
+
+const linuxUrls: Record<string, string> = {
+  arm: 'https://github.com/lzhiyong/android-sdk-tools/releases/download/36.0.0/android-sdk-tools-static-arm.zip',
+  arm64: 'https://github.com/lzhiyong/android-sdk-tools/releases/download/36.0.0/android-sdk-tools-static-aarch64.zip',
+  ia32: 'https://github.com/lzhiyong/android-sdk-tools/releases/download/36.0.0/android-sdk-tools-static-x86.zip',
+  x64: 'https://dl.google.com/android/repository/platform-tools-latest-linux.zip',
+};
+
+export function getDownloadUrl(): string | null {
+  const platform = process.platform;
+  if (platform === 'darwin' || platform === 'win32') {
+    return urls[platform] || null;
+  }
+  if (platform === 'linux') {
+    const arch = process.arch;
+    return linuxUrls[arch] || linuxUrls.x64;
+  }
+  return null;
+}
 
 export function getLocalAdbPath(): string {
   return path.join(
@@ -44,7 +62,22 @@ export async function tryContainerPackageInstall(log: (msg: string, isError?: bo
     return false;
   }
 
-  // Check Alpine Linux (Docker container standard on Synology DSM)
+  // 1. Check for Entware / opkg (Synology DSM native, QNAP, OpenWrt)
+  if (fs.existsSync('/opt/bin/opkg') || fs.existsSync('/bin/opkg')) {
+    try {
+      log('Detected Entware/opkg environment (e.g. Synology NAS native). Installing adb via opkg...');
+      const opkgCmd = fs.existsSync('/opt/bin/opkg') ? '/opt/bin/opkg' : 'opkg';
+      await execAsync(`${opkgCmd} update && ${opkgCmd} install adb`, { timeout: 60000 });
+      if ((await isAdbExecutable('/opt/bin/adb')) || (await isAdbExecutable('adb'))) {
+        log('Successfully installed adb via opkg.');
+        return true;
+      }
+    } catch (e: unknown) {
+      log(`opkg install attempt failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  // 2. Check Alpine Linux (Docker container standard on Synology DSM)
   if (fs.existsSync('/etc/alpine-release')) {
     try {
       log('Detected Alpine Linux container. Installing android-tools via apk...');
@@ -62,7 +95,7 @@ export async function tryContainerPackageInstall(log: (msg: string, isError?: bo
     }
   }
 
-  // Check Debian / Ubuntu
+  // 3. Check Debian / Ubuntu
   if (fs.existsSync('/etc/debian_version')) {
     try {
       log('Detected Debian/Ubuntu container. Installing adb via apt-get...');
@@ -83,6 +116,24 @@ export async function tryContainerPackageInstall(log: (msg: string, isError?: bo
       }
     } catch (e: unknown) {
       log(`apt-get install attempt failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  // 4. Check Arch Linux
+  if (fs.existsSync('/etc/arch-release')) {
+    try {
+      log('Detected Arch Linux. Installing android-tools via pacman...');
+      try {
+        await execAsync('sudo -n pacman -S --noconfirm android-tools', { timeout: 60000 });
+      } catch {
+        await execAsync('pacman -S --noconfirm android-tools', { timeout: 60000 });
+      }
+      if (await isAdbExecutable('adb')) {
+        log('Successfully installed android-tools via pacman.');
+        return true;
+      }
+    } catch (e: unknown) {
+      log(`pacman install attempt failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
@@ -157,6 +208,41 @@ async function downloadFile(url: string, dest: string): Promise<void> {
   });
 }
 
+async function extractZip(zipPath: string, destDir: string): Promise<void> {
+  if (process.platform === 'win32') {
+    await execAsync(
+      `powershell -Command "Expand-Archive -Path '${zipPath}' -DestinationPath '${destDir}' -Force"`,
+    );
+    return;
+  }
+
+  // 1. Try unzip
+  try {
+    await execAsync(`unzip -o "${zipPath}" -d "${destDir}"`);
+    return;
+  } catch { /* try next */ }
+
+  // 2. Try 7z
+  try {
+    await execAsync(`7z x -y "${zipPath}" -o"${destDir}"`);
+    return;
+  } catch { /* try next */ }
+
+  // 3. Try python3 zipfile module
+  try {
+    await execAsync(`python3 -m zipfile -e "${zipPath}" "${destDir}"`);
+    return;
+  } catch { /* try next */ }
+
+  // 4. Try python zipfile module
+  try {
+    await execAsync(`python -m zipfile -e "${zipPath}" "${destDir}"`);
+    return;
+  } catch { /* try next */ }
+
+  throw new Error('No zip extraction utility found (unzip, 7z, or python required).');
+}
+
 export async function installAdb(
   log: (message: string, isError?: boolean) => void = (message, isError) => {
     if (isError) {
@@ -166,21 +252,16 @@ export async function installAdb(
     }
   },
 ): Promise<boolean> {
-  // 1. Try container package manager first on Linux
+  // 1. Try container / system package manager first on Linux
   if (await tryContainerPackageInstall(log)) {
     return true;
   }
 
   const platform = process.platform;
-  const url = urls[platform];
+  const url = getDownloadUrl();
 
   if (!url) {
-    log(`Unsupported platform for automatic ADB download: ${platform}.`, true);
-    return false;
-  }
-
-  if (platform === 'linux' && process.arch !== 'x64') {
-    log(`Linux ${process.arch} architecture detected. Google platform-tools binaries are x86_64 only.`, true);
+    log(`Unsupported platform or architecture for automatic ADB download: ${platform} ${process.arch}.`, true);
     return false;
   }
 
@@ -196,18 +277,11 @@ export async function installAdb(
   try {
     fs.mkdirSync(binDir, { recursive: true });
 
-    log(`Downloading ADB for ${platform}...`);
+    log(`Downloading ADB for ${platform} (${process.arch})...`);
     await downloadFile(url, zipPath);
 
     log('Download complete. Extracting files...');
-
-    if (platform === 'win32') {
-      await execAsync(
-        `powershell -Command "Expand-Archive -Path '${zipPath}' -DestinationPath '${binDir}' -Force"`,
-      );
-    } else {
-      await execAsync(`unzip -o "${zipPath}" -d "${binDir}"`);
-    }
+    await extractZip(zipPath, binDir);
 
     if (fs.existsSync(adbPath) && platform !== 'win32') {
       try {

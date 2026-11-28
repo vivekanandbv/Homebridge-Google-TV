@@ -3,6 +3,7 @@ import { API, DynamicPlatformPlugin, Logger, PlatformAccessory, PlatformConfig, 
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js';
 import { TelevisionAccessory } from './homekit/TelevisionAccessory.js';
 import { DiscoveryEngine, DiscoveredDevice } from './discovery/mdns.js';
+import { setCustomAdbPath } from './cast/ADBClient.js';
 
 export class ADBCastPlatform implements DynamicPlatformPlugin {
   public readonly Service: typeof Service;
@@ -22,6 +23,9 @@ export class ADBCastPlatform implements DynamicPlatformPlugin {
     this.Characteristic = this.api.hap.Characteristic;
 
     this.log.debug('Finished initializing platform:', this.config.name);
+    if (this.config.adbPath) {
+      setCustomAdbPath(this.config.adbPath);
+    }
 
     this.discovery = new DiscoveryEngine();
 

@@ -11,16 +11,38 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const urls = {
   darwin: 'https://dl.google.com/android/repository/platform-tools-latest-darwin.zip',
-  linux: 'https://dl.google.com/android/repository/platform-tools-latest-linux.zip',
   win32: 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip',
+  linux: {
+    arm: 'https://github.com/lzhiyong/android-sdk-tools/releases/download/36.0.0/android-sdk-tools-static-arm.zip',
+    arm64: 'https://github.com/lzhiyong/android-sdk-tools/releases/download/36.0.0/android-sdk-tools-static-aarch64.zip',
+    ia32: 'https://github.com/lzhiyong/android-sdk-tools/releases/download/36.0.0/android-sdk-tools-static-x86.zip',
+    x64: 'https://dl.google.com/android/repository/platform-tools-latest-linux.zip',
+  },
 };
+
+function getDownloadUrl() {
+  const platform = process.platform;
+  if (platform === 'darwin' || platform === 'win32') {
+    return urls[platform];
+  }
+  if (platform === 'linux') {
+    const arch = process.arch;
+    return urls.linux[arch] || urls.linux.x64;
+  }
+  return null;
+}
 
 async function isAdbWorking(cmd = 'adb') {
   try {
-    await execAsync(`${cmd} --version`, { timeout: 3000 });
+    await execAsync(`"${cmd}" version`, { timeout: 3000 });
     return true;
   } catch {
-    return false;
+    try {
+      await execAsync(`"${cmd}" --version`, { timeout: 3000 });
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -29,7 +51,22 @@ async function tryPackageManagers() {
     return false;
   }
 
-  // 1. Check for Alpine Linux (very common for Synology / Homebridge Docker containers)
+  // 1. Check for Entware / opkg (Synology NAS native, QNAP, OpenWrt)
+  if (fs.existsSync('/opt/bin/opkg') || fs.existsSync('/bin/opkg')) {
+    try {
+      console.log('Entware/opkg environment detected (e.g. Synology NAS native). Installing adb via opkg...');
+      const opkgCmd = fs.existsSync('/opt/bin/opkg') ? '/opt/bin/opkg' : 'opkg';
+      await execAsync(`${opkgCmd} update && ${opkgCmd} install adb`, { timeout: 60000 });
+      if ((await isAdbWorking('/opt/bin/adb')) || (await isAdbWorking('adb'))) {
+        console.log('ADB successfully installed via opkg.');
+        return true;
+      }
+    } catch (e) {
+      console.log('opkg install attempted:', e.message);
+    }
+  }
+
+  // 2. Check for Alpine Linux (Docker container standard on Synology / Homebridge)
   if (fs.existsSync('/etc/alpine-release')) {
     try {
       console.log('Alpine Linux container detected. Attempting to install android-tools via apk...');
@@ -47,7 +84,7 @@ async function tryPackageManagers() {
     }
   }
 
-  // 2. Check for Debian / Ubuntu
+  // 3. Check for Debian / Ubuntu
   if (fs.existsSync('/etc/debian_version')) {
     try {
       console.log('Debian/Ubuntu container detected. Attempting to install adb via apt-get...');
@@ -68,6 +105,24 @@ async function tryPackageManagers() {
       }
     } catch (e) {
       console.log('apt-get install attempted:', e.message);
+    }
+  }
+
+  // 4. Check for Arch Linux
+  if (fs.existsSync('/etc/arch-release')) {
+    try {
+      console.log('Arch Linux detected. Attempting to install android-tools via pacman...');
+      try {
+        await execAsync('sudo -n pacman -S --noconfirm android-tools', { timeout: 60000 });
+      } catch {
+        await execAsync('pacman -S --noconfirm android-tools', { timeout: 60000 });
+      }
+      if (await isAdbWorking('adb')) {
+        console.log('ADB successfully installed via pacman.');
+        return true;
+      }
+    } catch (e) {
+      console.log('pacman install attempted:', e.message);
     }
   }
 
@@ -96,33 +151,70 @@ async function downloadFile(url, dest) {
   });
 }
 
+async function extractZip(zipPath, destDir) {
+  if (process.platform === 'win32') {
+    await execAsync(`powershell -Command "Expand-Archive -Path '${zipPath}' -DestinationPath '${destDir}' -Force"`);
+    return;
+  }
+
+  // 1. Try unzip
+  try {
+    await execAsync(`unzip -o "${zipPath}" -d "${destDir}"`);
+    return;
+  } catch { /* try next */ }
+
+  // 2. Try 7z
+  try {
+    await execAsync(`7z x -y "${zipPath}" -o"${destDir}"`);
+    return;
+  } catch { /* try next */ }
+
+  // 3. Try python3 zipfile module
+  try {
+    await execAsync(`python3 -m zipfile -e "${zipPath}" "${destDir}"`);
+    return;
+  } catch { /* try next */ }
+
+  // 4. Try python zipfile module
+  try {
+    await execAsync(`python -m zipfile -e "${zipPath}" "${destDir}"`);
+    return;
+  } catch { /* try next */ }
+
+  throw new Error('No zip extraction utility found (unzip, 7z, or python required).');
+}
+
 async function install() {
   try {
-    // Check if system ADB is already working
-    const candidatePaths = ['adb', '/opt/homebrew/bin/adb', '/usr/local/bin/adb', '/usr/bin/adb'];
+    // Check if system ADB is already working in any standard path
+    const candidatePaths = [
+      'adb',
+      '/opt/bin/adb',
+      '/opt/sbin/adb',
+      '/usr/syno/bin/adb',
+      '/var/packages/android-tools/target/bin/adb',
+      '/opt/homebrew/bin/adb',
+      '/usr/local/bin/adb',
+      '/usr/bin/adb',
+      '/bin/adb',
+    ];
+
     for (const p of candidatePaths) {
       if (await isAdbWorking(p)) {
-        console.log('Working ADB detected on system. Skipping download.');
+        console.log(`Working ADB detected on system at ${p}. Skipping download.`);
         return;
       }
     }
 
-    // Try container package managers on Linux first (e.g. Synology Docker / Alpine)
+    // Try container/system package managers on Linux first
     if (await tryPackageManagers()) {
       return;
     }
 
     const platform = process.platform;
-    const url = urls[platform];
+    const url = getDownloadUrl();
     if (!url) {
-      console.log(`Unsupported platform for automatic ADB download: ${platform}. Skipping.`);
-      return;
-    }
-
-    // On Linux ARM, Google platform-tools zip is x86_64 only
-    if (platform === 'linux' && process.arch !== 'x64') {
-      console.log(`Linux ${process.arch} architecture detected. Google platform-tools binaries are x86_64 only.`);
-      console.log('Please ensure android-tools is installed on the host system.');
+      console.log(`Unsupported platform or architecture for automatic ADB download: ${platform} ${process.arch}. Skipping.`);
       return;
     }
 
@@ -132,28 +224,24 @@ async function install() {
     }
 
     const zipPath = path.join(binDir, 'platform-tools.zip');
-    console.log(`Downloading ADB for ${platform} from ${url}...`);
+    console.log(`Downloading ADB for ${platform} (${process.arch}) from ${url}...`);
 
     await downloadFile(url, zipPath);
     console.log('Download complete. Extracting files...');
 
-    if (platform === 'win32') {
-      await execAsync(`powershell -Command "Expand-Archive -Path '${zipPath}' -DestinationPath '${binDir}' -Force"`);
-    } else {
+    await extractZip(zipPath, binDir);
+
+    const adbBinary = path.join(binDir, 'platform-tools', platform === 'win32' ? 'adb.exe' : 'adb');
+    if (fs.existsSync(adbBinary) && platform !== 'win32') {
       try {
-        await execAsync(`unzip -o "${zipPath}" -d "${binDir}"`);
-      } catch {
-        // If unzip is missing on Linux, fallback
-        console.log('unzip utility not available; please install unzip or android-tools.');
-      }
-      const adbBinary = path.join(binDir, 'platform-tools', 'adb');
-      if (fs.existsSync(adbBinary)) {
         fs.chmodSync(adbBinary, 0o755);
-      }
+      } catch { /* ignore */ }
     }
 
     if (fs.existsSync(zipPath)) {
-      fs.unlinkSync(zipPath);
+      try {
+        fs.unlinkSync(zipPath);
+      } catch { /* ignore */ }
     }
 
     const localAdb = path.join(binDir, 'platform-tools', platform === 'win32' ? 'adb.exe' : 'adb');
