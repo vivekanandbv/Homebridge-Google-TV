@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.3-beta.2] - 2026-11-28
+
+### Fixed
+- **Bionic libc `fdsan` Daemon Crash on Linux ARM/Synology**:
+  - Replaced Linux ARM/ARM64 static platform-tools download with battle-tested stable version **34.0.3** (AOSP tags), completely eliminating the fatal `fdsan: failed to exchange ownership of file descriptor` daemon startup abort present in v35/v36 on Linux kernels (e.g. Linux 3.10.108 on Synology DS218j).
+  - Added daemon startup validation (`start-server`) in `isAdbExecutable` and `isAdbWorking` to detect and reject incompatible Bionic fdsan binaries.
+  - Added automated cache purge and self-healing in `postinstall.js`, `ADBInstaller.ts`, and `server.js` to automatically replace previously cached v36 binaries with 34.0.3 upon update.
+  - Added runtime retry in `pairAdb()` that detects `fdsan` daemon aborts, automatically replaces the binary, and re-executes the pairing command seamlessly.
+
 ## [1.2.3-beta.1] - 2026-11-28
 
 ### Added

@@ -3,9 +3,10 @@ import { HomebridgePluginUiServer } from '@homebridge/plugin-ui-utils';
 import Bonjour from 'bonjour-service';
 import { exec } from 'child_process';
 import { promisify } from 'util';
-import { existsSync, writeFileSync } from 'fs';
+import { existsSync, writeFileSync, createWriteStream, rmSync, mkdirSync, chmodSync } from 'fs';
 import androidtvRemote from 'androidtv-remote';
 import path from 'path';
+import https from 'https';
 import { fileURLToPath } from 'url';
 
 const execAsync = promisify(exec);
@@ -124,6 +125,80 @@ async function tryAutoInstallAdb() {
     } catch (e) {
       console.error('[ADBCast UI] pacman auto-install failed:', e.message);
     }
+  }
+
+  // 5. Automatic binary download (Linux ARM/ARM64 34.0.3 without fdsan bug, or x86_64)
+  try {
+    const binDir = path.join(__dirname, '..', 'bin');
+    const platformToolsDir = path.join(binDir, 'platform-tools');
+    if (existsSync(platformToolsDir)) {
+      rmSync(platformToolsDir, { recursive: true, force: true });
+    }
+    mkdirSync(binDir, { recursive: true });
+
+    let downloadUrl = 'https://dl.google.com/android/repository/platform-tools-latest-linux.zip';
+    if (process.arch === 'arm') {
+      downloadUrl = 'https://github.com/lzhiyong/android-sdk-tools/releases/download/34.0.3/android-sdk-tools-static-arm.zip';
+    } else if (process.arch === 'arm64') {
+      downloadUrl = 'https://github.com/lzhiyong/android-sdk-tools/releases/download/34.0.3/android-sdk-tools-static-aarch64.zip';
+    } else if (process.arch === 'ia32') {
+      downloadUrl = 'https://github.com/lzhiyong/android-sdk-tools/releases/download/34.0.3/android-sdk-tools-static-i686.zip';
+    }
+
+    const zipPath = path.join(binDir, 'platform-tools.zip');
+    console.log(`[ADBCast UI] Downloading stable ADB binary from ${downloadUrl}...`);
+    
+    // Download helper
+    await new Promise((resolve, reject) => {
+      const file = createWriteStream(zipPath);
+      const getReq = (targetUrl) => {
+        https.get(targetUrl, (res) => {
+          if (res.statusCode === 301 || res.statusCode === 302) {
+            getReq(res.headers.location);
+            return;
+          }
+          if (res.statusCode !== 200) {
+            reject(new Error(`HTTP ${res.statusCode}`));
+            return;
+          }
+          res.pipe(file);
+          file.on('finish', () => file.close(resolve));
+        }).on('error', (err) => {
+          if (existsSync(zipPath)) {
+            rmSync(zipPath, { force: true });
+          }
+          reject(err);
+        });
+      };
+      getReq(downloadUrl);
+    });
+
+    // Extract helper
+    try {
+      await execAsync(`unzip -o "${zipPath}" -d "${binDir}"`);
+    } catch {
+      try {
+        await execAsync(`7z x -y "${zipPath}" -o"${binDir}"`);
+      } catch {
+        try {
+          await execAsync(`python3 -m zipfile -e "${zipPath}" "${binDir}"`);
+        } catch {
+          await execAsync(`python -m zipfile -e "${zipPath}" "${binDir}"`);
+        }
+      }
+    }
+
+    const adbBinary = path.join(platformToolsDir, 'adb');
+    if (existsSync(adbBinary)) {
+      try {
+        chmodSync(adbBinary, 0o755); 
+      } catch { /* ignore */ }
+    }
+    if (existsSync(zipPath)) {
+      rmSync(zipPath, { force: true });
+    }
+  } catch (err) {
+    console.error('[ADBCast UI] Binary auto-download failed:', err.message);
   }
 }
 
@@ -351,7 +426,7 @@ class PluginUiServer extends HomebridgePluginUiServer {
 
     try {
       const configAdb = (this.pluginConfig && this.pluginConfig[0] && this.pluginConfig[0].adbPath) || null;
-      const adb = await getAdbPath(customPath || configAdb);
+      let adb = await getAdbPath(customPath || configAdb);
       if (!adb) {
         return { 
           success: false, 
@@ -380,7 +455,33 @@ class PluginUiServer extends HomebridgePluginUiServer {
       }
 
       // 1. Perform TLS PIN Pairing
-      const { stdout: pairOut, stderr: pairErr } = await execAsync(`"${adb}" pair ${pairTarget} ${code}`, { timeout: 12000 });
+      let pairOut = '';
+      let pairErr = '';
+      try {
+        const res = await execAsync(`"${adb}" pair ${pairTarget} ${code}`, { timeout: 12000 });
+        pairOut = res.stdout;
+        pairErr = res.stderr;
+      } catch (pairEx) {
+        pairErr = pairEx.message || String(pairEx);
+        // Self-heal fdsan crash on Linux by reinstalling 34.0.3 and retrying
+        if (pairErr.includes('fdsan') || pairErr.includes('cannot connect to daemon')) {
+          console.log('[ADBCast UI] Detected fdsan crash during pairing. Auto-installing stable ADB 34.0.3...');
+          autoInstallAttempted = false;
+          await tryAutoInstallAdb();
+          const stableAdb = await getAdbPath(customPath || configAdb);
+          if (stableAdb) {
+            try {
+              const retryRes = await execAsync(`"${stableAdb}" pair ${pairTarget} ${code}`, { timeout: 12000 });
+              pairOut = retryRes.stdout;
+              pairErr = retryRes.stderr;
+              adb = stableAdb;
+            } catch (retryEx) {
+              pairErr = retryEx.message || String(retryEx);
+            }
+          }
+        }
+      }
+
       if (!pairOut.includes('Successfully paired')) {
         return { success: false, message: pairOut || pairErr || 'ADB Pairing rejected. Check PIN.' };
       }

@@ -14,9 +14,9 @@ const urls: Record<string, string> = {
 };
 
 const linuxUrls: Record<string, string> = {
-  arm: 'https://github.com/lzhiyong/android-sdk-tools/releases/download/36.0.0/android-sdk-tools-static-arm.zip',
-  arm64: 'https://github.com/lzhiyong/android-sdk-tools/releases/download/36.0.0/android-sdk-tools-static-aarch64.zip',
-  ia32: 'https://github.com/lzhiyong/android-sdk-tools/releases/download/36.0.0/android-sdk-tools-static-x86.zip',
+  arm: 'https://github.com/lzhiyong/android-sdk-tools/releases/download/34.0.3/android-sdk-tools-static-arm.zip',
+  arm64: 'https://github.com/lzhiyong/android-sdk-tools/releases/download/34.0.3/android-sdk-tools-static-aarch64.zip',
+  ia32: 'https://github.com/lzhiyong/android-sdk-tools/releases/download/34.0.3/android-sdk-tools-static-i686.zip',
   x64: 'https://dl.google.com/android/repository/platform-tools-latest-linux.zip',
 };
 
@@ -45,7 +45,15 @@ export function getLocalAdbPath(): string {
 
 export async function isAdbExecutable(cmdPath: string): Promise<boolean> {
   try {
-    await execAsync(`"${cmdPath}" version`, { timeout: 3000 });
+    const { stdout } = await execAsync(`"${cmdPath}" version`, { timeout: 3000 });
+    // Guard against Bionic libc fdsan crash on Linux (AOSP v35/v36 static builds crash on daemon startup)
+    if (process.platform === 'linux' && (stdout.includes('36.0.0') || stdout.includes('35.0.2'))) {
+      try {
+        await execAsync(`"${cmdPath}" start-server`, { timeout: 4000 });
+      } catch {
+        return false;
+      }
+    }
     return true;
   } catch {
     try {
@@ -267,6 +275,20 @@ export async function installAdb(
 
   const adbPath = getLocalAdbPath();
   const binDir = path.dirname(path.dirname(adbPath));
+  const platformToolsDir = path.dirname(adbPath);
+
+  // Purge crashing 35/36 builds
+  if (fs.existsSync(adbPath)) {
+    try {
+      const { stdout } = await execAsync(`"${adbPath}" version`, { timeout: 3000 });
+      if (stdout.includes('36.0.0') || stdout.includes('35.0.2')) {
+        log('Purging incompatible platform-tools 35/36 binary with fdsan daemon crash...');
+        fs.rmSync(platformToolsDir, { recursive: true, force: true });
+      }
+    } catch {
+      fs.rmSync(platformToolsDir, { recursive: true, force: true });
+    }
+  }
 
   if (fs.existsSync(adbPath) && (await isAdbExecutable(adbPath))) {
     return true;
