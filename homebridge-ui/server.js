@@ -42,7 +42,15 @@ async function isAdbWorking(cmd) {
     return false;
   }
   try {
-    await execAsync(`"${cmd}" version`, { timeout: 3000 });
+    const { stdout } = await execAsync(`"${cmd}" version`, { timeout: 3000 });
+    // Guard against Bionic libc fdsan crash on Linux (AOSP v35/v36 static builds crash on daemon startup)
+    if (process.platform === 'linux' && (stdout.includes('36.0.0') || stdout.includes('35.0.2'))) {
+      try {
+        await execAsync(`"${cmd}" start-server`, { timeout: 4000 });
+      } catch {
+        return false;
+      }
+    }
     return true;
   } catch {
     try {
@@ -208,7 +216,6 @@ async function getAdbPath(customCandidate) {
   const localAdb = path.join(__dirname, '..', 'bin', 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb');
   const paths = [
     customCandidate,
-    localAdb,
     '/opt/bin/adb',
     '/opt/sbin/adb',
     '/usr/syno/bin/adb',
@@ -217,6 +224,7 @@ async function getAdbPath(customCandidate) {
     '/usr/bin/adb',
     '/bin/adb',
     '/opt/homebrew/bin/adb',
+    localAdb,
     'adb',
   ].filter(Boolean);
 

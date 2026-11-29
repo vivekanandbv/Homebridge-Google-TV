@@ -25,7 +25,6 @@ function resolveAdbPath(): string {
   }
 
   const standardPaths = [
-    localAdb,
     '/opt/bin/adb',
     '/opt/sbin/adb',
     '/usr/syno/bin/adb',
@@ -34,6 +33,7 @@ function resolveAdbPath(): string {
     '/usr/bin/adb',
     '/bin/adb',
     '/opt/homebrew/bin/adb',
+    localAdb,
   ];
 
   for (const p of standardPaths) {
@@ -53,7 +53,6 @@ export async function resolveWorkingAdbPath(customCandidate?: string): Promise<s
   }
 
   const candidates = [
-    localAdb,
     '/opt/bin/adb',
     '/opt/sbin/adb',
     '/usr/syno/bin/adb',
@@ -62,6 +61,7 @@ export async function resolveWorkingAdbPath(customCandidate?: string): Promise<s
     '/usr/bin/adb',
     '/bin/adb',
     '/opt/homebrew/bin/adb',
+    localAdb,
     'adb',
   ];
 

@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.3-beta.3] - 2026-11-28
+
+### Fixed
+- **System ADB Precedence Over Bundled Fallback**:
+  - Prioritized system-installed ADB paths (`/opt/bin/adb` from Entware, `/usr/bin/adb`, `/usr/local/bin/adb`, etc.) ahead of bundled downloaded binaries in `ADBClient.ts` and `homebridge-ui/server.js`.
+  - Added system ADB pre-check in `ADBInstaller.ts` before attempting package manager installation or static binary downloads.
+  - Added Bionic libc `fdsan` daemon crash detection (`start-server` probe) in `homebridge-ui/server.js` `isAdbWorking` to guarantee incompatible binaries are never selected.
+
 ## [1.2.3-beta.2] - 2026-11-28
 
 ### Fixed

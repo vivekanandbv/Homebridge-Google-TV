@@ -260,6 +260,27 @@ export async function installAdb(
     }
   },
 ): Promise<boolean> {
+  // Check if system ADB is already working in any standard path
+  const candidatePaths = [
+    'adb',
+    '/opt/bin/adb',
+    '/opt/sbin/adb',
+    '/usr/syno/bin/adb',
+    '/var/packages/android-tools/target/bin/adb',
+    '/opt/homebrew/bin/adb',
+    '/usr/local/bin/adb',
+    '/usr/bin/adb',
+    '/bin/adb',
+  ];
+  for (const p of candidatePaths) {
+    if (p === 'adb' || fs.existsSync(p)) {
+      if (await isAdbExecutable(p)) {
+        log(`Working system ADB detected at ${p}. Skipping download.`);
+        return true;
+      }
+    }
+  }
+
   // 1. Try container / system package manager first on Linux
   if (await tryContainerPackageInstall(log)) {
     return true;
