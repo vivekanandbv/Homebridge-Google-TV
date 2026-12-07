@@ -96,6 +96,7 @@ export class ADBClient extends EventEmitter {
   private lastAdbWarningTime: number = 0;
   private adbInstallAttempted: boolean = false;
   private lastConnectAttemptTime: number = 0;
+  private isPollInFlight: boolean = false;
 
   constructor(
     ip: string,
@@ -291,7 +292,11 @@ export class ADBClient extends EventEmitter {
       clearInterval(this.pollingInterval);
     }
 
-    this.pollingInterval = setInterval(async () => {
+    const pollOnce = async () => {
+      if (this.isPollInFlight) {
+        return;
+      }
+      this.isPollInFlight = true;
       try {
         const state = await this.getMediaState();
         if (state) {
@@ -299,8 +304,13 @@ export class ADBClient extends EventEmitter {
         }
       } catch (e: any) {
         this.log(`Media state poll error: ${e.message}`);
+      } finally {
+        this.isPollInFlight = false;
       }
-    }, intervalMs);
+    };
+
+    void pollOnce();
+    this.pollingInterval = setInterval(pollOnce, intervalMs);
   }
 
   public stopPolling(): void {
@@ -335,6 +345,33 @@ export class ADBClient extends EventEmitter {
     }
   }
 
+  private extractPlaybackStateFromText(text: string): 'PLAYING' | 'PAUSED' | 'BUFFERING' | 'ERROR' | 'UNKNOWN' {
+    // Supports both Android <=13 (`state=3`) and Android 14+ (`state=PLAYING(3)`)
+    const numericMatch = text.match(/state=(?:[A-Z_]+\()?(\d+)/);
+    if (numericMatch) {
+      return this.mapPlaybackState(parseInt(numericMatch[1], 10));
+    }
+
+    const namedMatch = text.match(/state=(PLAYING|PAUSED|BUFFERING|CONNECTING|ERROR|STOPPED|NONE)\b/);
+    if (namedMatch) {
+      switch (namedMatch[1]) {
+      case 'PLAYING':
+        return 'PLAYING';
+      case 'PAUSED':
+        return 'PAUSED';
+      case 'BUFFERING':
+      case 'CONNECTING':
+        return 'BUFFERING';
+      case 'ERROR':
+        return 'ERROR';
+      default:
+        return 'UNKNOWN';
+      }
+    }
+
+    return 'UNKNOWN';
+  }
+
   public parseMediaSession(output: string): ADBMediaState | null {
     if (!output) {
       return null;
@@ -351,19 +388,19 @@ export class ADBClient extends EventEmitter {
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
 
-      // Detect session start
-      if (line.includes('Record ') || line.includes('MediaSessionRecord')) {
+      // Detect session start across Android versions
+      if (line.includes('Record ') || line.includes('MediaSessionRecord') || /\(userId=\d+\)/.test(line)) {
         inRecord = true;
         currentPkg = undefined;
         currentPlaybackState = 'UNKNOWN';
 
-        const pkgMatch = line.match(/package=([a-zA-Z0-9._]+)/);
+        const pkgMatch = line.match(/(?:package|pkg)=([a-zA-Z0-9._]+)/);
         if (pkgMatch) {
           currentPkg = pkgMatch[1];
         }
       }
 
-      if (inRecord) {
+      if (inRecord || line.includes('state=PlaybackState {') || line.includes('PlaybackState [')) {
         if (!currentPkg) {
           const pkgMatch = line.match(/(?:package|pkg)=([a-zA-Z0-9._]+)/);
           if (pkgMatch) {
@@ -371,17 +408,10 @@ export class ADBClient extends EventEmitter {
           }
         }
 
-        if (line.includes('state=PlaybackState {')) {
-          const stateMatch = line.match(/state=(\d+)/);
-          if (stateMatch) {
-            const raw = parseInt(stateMatch[1], 10);
-            currentPlaybackState = this.mapPlaybackState(raw);
-          }
-        } else if (line.includes('PlaybackState [') || line.includes('state=')) {
-          const stateMatch = line.match(/state=(\d+)/);
-          if (stateMatch) {
-            const raw = parseInt(stateMatch[1], 10);
-            currentPlaybackState = this.mapPlaybackState(raw);
+        if (line.includes('state=PlaybackState {') || line.includes('PlaybackState [') || line.includes('state=')) {
+          const parsed = this.extractPlaybackStateFromText(line);
+          if (parsed !== 'UNKNOWN') {
+            currentPlaybackState = parsed;
           }
         }
 
@@ -404,9 +434,16 @@ export class ADBClient extends EventEmitter {
     }
 
     if (bestPlaybackState === 'UNKNOWN') {
-      const globalStateMatch = output.match(/state=PlaybackState \{[^}]*state=(\d+)/);
-      if (globalStateMatch) {
-        bestPlaybackState = this.mapPlaybackState(parseInt(globalStateMatch[1], 10));
+      const matches = output.matchAll(/state=PlaybackState \{[^}]+\}/g);
+      for (const m of matches) {
+        const parsed = this.extractPlaybackStateFromText(m[0]);
+        if (parsed === 'PLAYING') {
+          bestPlaybackState = 'PLAYING';
+          break;
+        }
+        if (parsed === 'PAUSED') {
+          bestPlaybackState = 'PAUSED';
+        }
       }
     }
 

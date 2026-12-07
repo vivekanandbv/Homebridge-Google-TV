@@ -163,6 +163,11 @@ export class AndroidTVClient extends EventEmitter {
     if (!this.isConnected) {
       return false;
     }
+    const tlsClient = this.remote?.remoteManager?.client;
+    if (tlsClient && (tlsClient.destroyed || !tlsClient.writable)) {
+      this.isConnected = false;
+      return false;
+    }
     try {
       this.remote.sendKey(keyCode, 1); // RemoteDirection.START_LONG
       setTimeout(() => {

@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.3-beta.4] - 2026-12-07
+
+### Fixed
+- **Volume/Playback Bulb Play/Pause Control & Live State Sync**:
+  - Fixed event name mismatch between `ADBClient` (`'mediaState'`) and `MediaStateManager` (`'media_state'`) so live ADB playback polling updates the HomeKit Volume Bulb `On` state reliably.
+  - Updated `MediaStateManager.setPlayPause()` to send `KEYCODE_MEDIA_PLAY_PAUSE` (`85`) for state transitions and unknown states (broadly supported by Chromecast / Google TV apps and Cast receivers), with automatic fallback from Android TV Remote to ADB (`adb.sendKey`) and active Cast sessions, plus a 900ms post-check retry.
+  - Added `CastClient.setPlayPause()` via `DefaultMediaApp.join()` and fixed `CastClient.setVolume()` / `CastClient.setMuted()` payload parameters for `@foxxmd/chromecast-client`.
+  - Updated `ADBClient.parseMediaSession()` to support Android 13/14+ `dumpsys media_session` formats (e.g., `state=PlaybackState {state=PLAYING(3)}`), perform an immediate poll when `startPolling()` starts, and prevent overlapping polls.
+  - Added TLS socket writability verification in `AndroidTVClient.sendKey()` so dropped remote connections cleanly trigger ADB fallback.
+
 ## [1.2.3-beta.3] - 2026-11-28
 
 ### Fixed

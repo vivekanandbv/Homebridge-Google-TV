@@ -26,13 +26,20 @@ export class MediaStateManager extends EventEmitter {
     this.adb = adb;
         
     if (this.adb) {
-      this.adb.on('media_state', (state: ADBMediaState) => {
+      const onMediaState = (state: ADBMediaState | null) => {
+        if (!state) {
+          return;
+        }
         const changed = this.adbState.playbackState !== state.playbackState;
         this.adbState = state;
         if (changed) {
           this.emit('state_changed');
         }
-      });
+      };
+
+      // ADBClient emits 'mediaState'; keep 'media_state' alias for internal callers
+      this.adb.on('mediaState', onMediaState);
+      this.adb.on('media_state', onMediaState);
             
       // Start polling immediately if ADB is configured
       this.adb.startPolling(3000);
@@ -78,37 +85,86 @@ export class MediaStateManager extends EventEmitter {
       await this.remote.powerOff();
     }
   }
+
+  private async sendKeyWithFallback(keyCode: number): Promise<boolean> {
+    let sent = false;
+    if (this.remote.isRemoteConnected) {
+      try {
+        sent = await this.remote.sendKey(keyCode);
+      } catch {
+        sent = false;
+      }
+    }
+
+    if (!sent && this.adb) {
+      try {
+        sent = await this.adb.sendKey(keyCode);
+      } catch {
+        sent = false;
+      }
+    }
+
+    return sent;
+  }
     
   public async setPlayPause(play: boolean) {
     const resolution = this.getResolvedPlaybackState();
+    const previousState = resolution.state;
+
     if (resolution.source === 'Cast') {
-      // Send cast command if available
-    } else {
-      // Optimistically update adbState so immediate onGet queries return the expected state
-      if (this.adb) {
-        this.adbState = {
-          ...this.adbState,
-          playbackState: play ? 'PLAYING' : 'PAUSED',
-        };
+      const castOk = await this.cast.setPlayPause(play);
+      if (castOk) {
+        this.castState = play ? 'PLAYING' : 'PAUSED';
         this.emit('state_changed');
+        return;
       }
-
-      // Use Android TV remote media keys
-      if (play) {
-        await this.remote.sendKey(126); // KEYCODE_MEDIA_PLAY
-      } else {
-        await this.remote.sendKey(127); // KEYCODE_MEDIA_PAUSE
-      }
-
-      // Query state shortly after to confirm from device
-      setTimeout(async () => {
-        if (this.adb) {
-          try {
-            const state = await this.adb.getMediaState();
-            this.adb.emit('media_state', state);
-          } catch { /* ignore */ }
-        }
-      }, 1000);
     }
+
+    // Optimistically update adbState so immediate onGet queries return the expected state
+    if (this.adb) {
+      this.adbState = {
+        ...this.adbState,
+        playbackState: play ? 'PLAYING' : 'PAUSED',
+      };
+      this.emit('state_changed');
+    }
+
+    // Use KEYCODE_MEDIA_PLAY_PAUSE (85) for transitions or unknown state (broadest Android TV / Chromecast app support);
+    // keep explicit KEYCODE_MEDIA_PLAY (126) / PAUSE (127) when idempotently matching the known state.
+    let keyCode = 85; // KEYCODE_MEDIA_PLAY_PAUSE
+    if (previousState === 'PLAYING' && play) {
+      keyCode = 126; // KEYCODE_MEDIA_PLAY
+    } else if (previousState === 'PAUSED' && !play) {
+      keyCode = 127; // KEYCODE_MEDIA_PAUSE
+    }
+
+    const sent = await this.sendKeyWithFallback(keyCode);
+    if (!sent) {
+      await this.cast.setPlayPause(play);
+    }
+
+    // Query state shortly after to confirm from device and send targeted explicit fallback if needed
+    setTimeout(async () => {
+      if (!this.adb) {
+        return;
+      }
+      try {
+        let state = await this.adb.getMediaState();
+        if (state && keyCode === 85) {
+          if (previousState === 'PLAYING' && !play && state.playbackState === 'PLAYING') {
+            await this.sendKeyWithFallback(127); // Explicit KEYCODE_MEDIA_PAUSE
+            await this.cast.setPlayPause(false);
+            state = await this.adb.getMediaState();
+          } else if (previousState === 'PAUSED' && play && state.playbackState === 'PAUSED') {
+            await this.sendKeyWithFallback(126); // Explicit KEYCODE_MEDIA_PLAY
+            await this.cast.setPlayPause(true);
+            state = await this.adb.getMediaState();
+          }
+        }
+        if (state) {
+          this.adb.emit('mediaState', state);
+        }
+      } catch { /* ignore */ }
+    }, 900);
   }
 }

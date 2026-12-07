@@ -318,8 +318,9 @@ export class TelevisionAccessory {
 
       this.bulbService.getCharacteristic(this.platform.Characteristic.On)
         .onSet(async (value) => {
-          this.platform.log.info(`[Volume Bulb] Set Play/Pause -> ${value ? 'PLAY' : 'PAUSE'}`);
-          await this.mediaStateManager.setPlayPause(value as boolean);
+          const play = Boolean(value);
+          this.platform.log.info(`[Volume Bulb] Set Play/Pause -> ${play ? 'PLAY' : 'PAUSE'}`);
+          await this.mediaStateManager.setPlayPause(play);
         })
         .onGet(async () => {
           const state = this.mediaStateManager.getResolvedPlaybackState();

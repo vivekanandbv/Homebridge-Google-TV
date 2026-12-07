@@ -147,8 +147,9 @@ export class CastClient extends EventEmitter {
       return;
     }
     try {
-      await this.platform.setVolume(level);
-      this.lastVolume.level = level;
+      const clamped = Math.max(0, Math.min(1, level));
+      await this.platform.setVolume({ level: clamped });
+      this.lastVolume.level = clamped;
     } catch (e) {
       console.error('[CastClient] setVolume error:', e);
     }
@@ -159,7 +160,7 @@ export class CastClient extends EventEmitter {
       return;
     }
     try {
-      await this.platform.setMuted(muted);
+      await this.platform.setVolume({ mute: muted });
       this.lastVolume.muted = muted;
     } catch (e) {
       console.error('[CastClient] setMuted error:', e);
@@ -177,6 +178,53 @@ export class CastClient extends EventEmitter {
       ]);
     } catch {
       return null;
+    }
+  }
+
+  async setPlayPause(play: boolean): Promise<boolean> {
+    if (!this.client || !this.isConnected) {
+      return false;
+    }
+
+    let mediaController: any = null;
+    try {
+      const joinResult = await Promise.race([
+        DefaultMediaApp.join({ client: this.client }),
+        new Promise<null>((_, reject) => setTimeout(() => reject(new Error('Cast join timeout')), 2000)),
+      ]);
+      if (!joinResult) {
+        return false;
+      }
+
+      const unwrapped = joinResult.unwrapWithErr();
+      if (!unwrapped.isOk || !unwrapped.value) {
+        return false;
+      }
+
+      mediaController = unwrapped.value;
+      const statusRes = await Promise.race([
+        mediaController.getStatus(),
+        new Promise<null>((_, reject) => setTimeout(() => reject(new Error('Cast media getStatus timeout')), 2000)),
+      ]);
+      const mediaStatus = statusRes?.unwrapWithErr();
+      if (!mediaStatus?.isOk || !mediaStatus.value || !mediaStatus.value.mediaSessionId) {
+        return false;
+      }
+
+      const actionRes = await Promise.race([
+        play ? mediaController.play() : mediaController.pause(),
+        new Promise<null>((_, reject) => setTimeout(() => reject(new Error('Cast play/pause timeout')), 2000)),
+      ]);
+      const actionUnwrapped = actionRes?.unwrapWithErr();
+      return Boolean(actionUnwrapped?.isOk);
+    } catch {
+      return false;
+    } finally {
+      if (mediaController) {
+        try {
+          mediaController.dispose();
+        } catch { /* ignore */ }
+      }
     }
   }
 }
