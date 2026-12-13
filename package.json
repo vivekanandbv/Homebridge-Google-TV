@@ -2,7 +2,7 @@
   "name": "homebridge-google-tv",
   "displayName": "Homebridge Google TV",
   "type": "module",
-  "version": "1.2.3-beta.4",
+  "version": "1.2.3-beta.5",
   "description": "Homebridge plugin to add, remote control and sync playback status of google/android TVs in home app.",
   "author": {
     "name": "Vivekanand BV"
@@ -30,7 +30,7 @@
     "pluginType": "platform"
   },
   "engines": {
-    "node": "^22.10.0 || ^24.0.0",
+    "node": "^22.10.0 || ^24.0.0 || ^25.0.0 || ^26.0.0",
     "homebridge": "^1.8.0 || ^2.0.0"
   },
   "scripts": {

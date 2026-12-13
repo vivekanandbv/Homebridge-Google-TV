@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.3-beta.5] - 2026-12-13
+
+### Changed
+- **Node.js 25 & 26 Support**:
+  - Updated `engines.node` in `package.json` to `^22.10.0 || ^24.0.0 || ^25.0.0 || ^26.0.0`, removing `EBADENGINE` warnings and enabling official compatibility on Node.js `v26.15.0` and `v25.x`.
+  - Added Node.js `26.x` to the GitHub Actions CI build and lint matrix.
+
 ## [1.2.3-beta.4] - 2026-12-07
 
 ### Fixed
