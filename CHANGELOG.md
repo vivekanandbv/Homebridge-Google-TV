@@ -2,57 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.2.3-beta.5] - 2026-12-13
-
-### Changed
-- **Node.js 25 & 26 Support**:
-  - Updated `engines.node` in `package.json` to `^22.10.0 || ^24.0.0 || ^25.0.0 || ^26.0.0`, removing `EBADENGINE` warnings and enabling official compatibility on Node.js `v26.15.0` and `v25.x`.
-  - Added Node.js `26.x` to the GitHub Actions CI build and lint matrix.
-
-## [1.2.3-beta.4] - 2026-12-07
-
-### Fixed
-- **Volume/Playback Bulb Play/Pause Control & Live State Sync**:
-  - Fixed event name mismatch between `ADBClient` (`'mediaState'`) and `MediaStateManager` (`'media_state'`) so live ADB playback polling updates the HomeKit Volume Bulb `On` state reliably.
-  - Updated `MediaStateManager.setPlayPause()` to send `KEYCODE_MEDIA_PLAY_PAUSE` (`85`) for state transitions and unknown states (broadly supported by Chromecast / Google TV apps and Cast receivers), with automatic fallback from Android TV Remote to ADB (`adb.sendKey`) and active Cast sessions, plus a 900ms post-check retry.
-  - Added `CastClient.setPlayPause()` via `DefaultMediaApp.join()` and fixed `CastClient.setVolume()` / `CastClient.setMuted()` payload parameters for `@foxxmd/chromecast-client`.
-  - Updated `ADBClient.parseMediaSession()` to support Android 13/14+ `dumpsys media_session` formats (e.g., `state=PlaybackState {state=PLAYING(3)}`), perform an immediate poll when `startPolling()` starts, and prevent overlapping polls.
-  - Added TLS socket writability verification in `AndroidTVClient.sendKey()` so dropped remote connections cleanly trigger ADB fallback.
-
-## [1.2.3-beta.3] - 2026-11-28
-
-### Fixed
-- **System ADB Precedence Over Bundled Fallback**:
-  - Prioritized system-installed ADB paths (`/opt/bin/adb` from Entware, `/usr/bin/adb`, `/usr/local/bin/adb`, etc.) ahead of bundled downloaded binaries in `ADBClient.ts` and `homebridge-ui/server.js`.
-  - Added system ADB pre-check in `ADBInstaller.ts` before attempting package manager installation or static binary downloads.
-  - Added Bionic libc `fdsan` daemon crash detection (`start-server` probe) in `homebridge-ui/server.js` `isAdbWorking` to guarantee incompatible binaries are never selected.
-
-## [1.2.3-beta.2] - 2026-11-28
-
-### Fixed
-- **Bionic libc `fdsan` Daemon Crash on Linux ARM/Synology**:
-  - Replaced Linux ARM/ARM64 static platform-tools download with battle-tested stable version **34.0.3** (AOSP tags), completely eliminating the fatal `fdsan: failed to exchange ownership of file descriptor` daemon startup abort present in v35/v36 on Linux kernels (e.g. Linux 3.10.108 on Synology DS218j).
-  - Added daemon startup validation (`start-server`) in `isAdbExecutable` and `isAdbWorking` to detect and reject incompatible Bionic fdsan binaries.
-  - Added automated cache purge and self-healing in `postinstall.js`, `ADBInstaller.ts`, and `server.js` to automatically replace previously cached v36 binaries with 34.0.3 upon update.
-  - Added runtime retry in `pairAdb()` that detects `fdsan` daemon aborts, automatically replaces the binary, and re-executes the pairing command seamlessly.
-
-## [1.2.3-beta.1] - 2026-11-28
+## [1.2.3] - 2026-12-13
 
 ### Added
-- **Multi-Architecture ADB Auto-Installation (ARM / ARM64 / x86_64)**:
-  - Added automatic download and installation of modern static ADB binaries (AOSP v36.0.0 with `adb pair` support) for Linux ARM 32-bit (`arm`) and 64-bit (`arm64`), resolving missing ADB errors on native Synology NAS (e.g., DS218j) and Raspberry Pi platforms.
-  - Added package manager auto-detection and installation for Entware (`opkg install adb` on Synology / OpenWrt / QNAP), Arch Linux (`pacman`), Fedora/RHEL (`dnf`), and openSUSE (`zypper`), alongside existing Alpine (`apk`) and Debian/Ubuntu (`apt-get`) support.
-- **Configurable Custom ADB Binary Path**:
-  - Added `adbPath` configuration option in `config.schema.json` at both platform and device levels, allowing users on non-standard setups to specify their ADB path (e.g., `/opt/bin/adb` or `/usr/bin/adb`).
-- **Interactive ADB Verification in Settings UI**:
-  - Added real-time ADB status detection badge and collapsible "ADB Path & Help" section in the Homebridge Settings UI.
-  - Added "Verify ADB" button in the UI to validate any custom binary path with immediate feedback and auto-save.
-  - Added inline copy-paste installation instructions tailored for Synology DSM (Entware: `opkg install adb`), Debian/Ubuntu (`apt install android-tools-adb`), and Alpine/Docker (`apk add android-tools`).
+- **Multi-Architecture ADB Auto-Installation & System Binary Priority**:
+  - Added automatic download and installation of static ADB binaries (**34.0.3**, immune to the Bionic `fdsan` daemon crash present in v35/v36 on older Linux kernels such as Synology DS218j `3.10.108`) for Linux ARM (`arm` / `armv7l`), ARM64 (`arm64`), and `ia32`, alongside official platform-tools for macOS, Windows, and Linux `x64`.
+  - Added package manager auto-detection and installation for Entware (`opkg install adb` on Synology / OpenWrt / QNAP), Arch Linux (`pacman`), Fedora/RHEL (`dnf`), and openSUSE (`zypper`), alongside Alpine (`apk`) and Debian/Ubuntu (`apt-get`).
+  - Prioritized verified system ADB binaries (`/opt/bin/adb`, `/usr/bin/adb`, `/usr/local/bin/adb`, etc.) ahead of bundled fallback binaries.
+- **Configurable Custom ADB Binary Path & Interactive UI Verification**:
+  - Added `adbPath` configuration option in `config.schema.json` at both platform and device levels.
+  - Added real-time ADB status badge, collapsible "ADB Path & Help" section, one-click "Verify ADB" button, and platform-specific copy-paste install commands in the Homebridge Settings UI.
+- **Node.js 25 & 26 Support**:
+  - Updated `engines.node` to `^22.10.0 || ^24.0.0 || ^25.0.0 || ^26.0.0` (verified on Node.js `v26.15.0`) and added `26.x` to the GitHub Actions CI matrix.
 
 ### Fixed
-- **ADB Command Version Probing**:
-  - Updated ADB executable validation across `postinstall.js`, `ADBInstaller.ts`, `ADBClient.ts`, and `server.js` to probe `adb version` first before `--version`, ensuring compatibility with distribution-packaged ADB binaries.
-  - Added multi-utility zip extraction fallbacks (`unzip`, `7z`, `python3 -m zipfile`, `python -m zipfile`) to handle minimal environments without `unzip` installed.
+- **Volume/Playback Lightbulb Play/Pause Control & Live State Sync**:
+  - Fixed event name mismatch between `ADBClient` (`'mediaState'`) and `MediaStateManager` (`'media_state'`) so live ADB playback polling updates the HomeKit Volume Bulb `On` state reliably.
+  - Updated `MediaStateManager.setPlayPause()` to send `KEYCODE_MEDIA_PLAY_PAUSE` (`85`) for state transitions and unknown playback states (broadly supported by Chromecast / Google TV apps and Cast receivers), with automatic fallback from Android TV Remote to ADB (`adb.sendKey`) and active Cast sessions, plus a 900ms post-check retry.
+  - Added `CastClient.setPlayPause()` via `DefaultMediaApp.join()` and fixed `CastClient.setVolume()` / `CastClient.setMuted()` payload shapes for `@foxxmd/chromecast-client`.
+  - Updated `ADBClient.parseMediaSession()` to support Android 13/14+ `dumpsys media_session` formats (e.g., `state=PlaybackState {state=PLAYING(3)}`), perform an immediate initial poll when `startPolling()` starts, and prevent overlapping polls.
+  - Added TLS socket writability check in `AndroidTVClient.sendKey()` so dropped remote connections cleanly trigger ADB fallback.
+- **ADB Startup Validation, Bionic `fdsan` Self-Healing & Binary Extraction**:
+  - Added `start-server` daemon validation in `isAdbExecutable` and `isAdbWorking`, automatic purge of broken v35/v36 cached binaries, and runtime retry in `pairAdb()` if an `fdsan` abort is detected.
+  - Updated ADB executable probing to check `adb version` before `--version`, and added multi-utility zip extraction fallbacks (`unzip`, `7z`, `python3 -m zipfile`, `python -m zipfile`).
 
 ## [1.2.2] - 2026-11-13
 
