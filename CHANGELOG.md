@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.4] - 2026-12-17
+
+### Fixed
+- **Reliable Apple Home Power ON/OFF & HDMI-CEC Wake on Android TV 14 / Chromecast HD**:
+  - Updated `AndroidTVClient.sendKey(keyCode, direction?)` to support explicit `RemoteDirection.SHORT` (`3`) presses alongside `START_LONG`/`END_LONG`.
+  - Updated `AndroidTVClient.powerOn()` to send non-toggling `KEYCODE_WAKEUP` (`224`, direction `3`), with a 600ms fallback to `KEYCODE_POWER` (`26`, direction `3`) only if the TV remains in standby (`!isPowerOnState`).
+  - Updated `AndroidTVClient.powerOff()` to send non-toggling `KEYCODE_SLEEP` (`223`, direction `3`), with a 600ms fallback to `KEYCODE_POWER` (`26`, direction `3`) only if the TV remains awake (`isPowerOnState`).
+  - Updated `TelevisionAccessory` `Active` `.onSet` handler so turning ON from standby (`turnOn && !wasPowerOn`) also triggers `castClient.powerOn()` when Cast is connected to assert HDMI-CEC One Touch Play, then stops the dummy Cast session (`castClient.powerOff()`) after 1500ms (with controller channel cleanup in `CastClient`).
+  - Updated `AndroidTVClient` `ready` and `unpaired` log messages in `TelevisionAccessory` to reference `this.androidTVClient.ip` instead of the stale initial constructor `ip` after mDNS hot-swap (`updateIpAndPort`).
+
 ## [1.2.3] - 2026-12-13
 
 ### Added

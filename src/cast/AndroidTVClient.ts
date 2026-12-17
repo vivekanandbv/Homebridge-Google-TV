@@ -10,6 +10,7 @@ export class AndroidTVClient extends EventEmitter {
   private cert?: any;
   private options: any;
   private isPowerOnState = false;
+  private powerFallbackTimer?: NodeJS.Timeout;
 
   public get isPowerOn(): boolean {
     return this.isPowerOnState;
@@ -122,6 +123,10 @@ export class AndroidTVClient extends EventEmitter {
   }
 
   async disconnect() {
+    if (this.powerFallbackTimer) {
+      clearTimeout(this.powerFallbackTimer);
+      this.powerFallbackTimer = undefined;
+    }
     try {
       this.remote.stop();
     } catch { /* ignore */ }
@@ -132,8 +137,21 @@ export class AndroidTVClient extends EventEmitter {
     if (!this.isConnected) {
       return false;
     }
+    if (this.powerFallbackTimer) {
+      clearTimeout(this.powerFallbackTimer);
+      this.powerFallbackTimer = undefined;
+    }
     try {
-      return await this.sendKey(26); // KEYCODE_POWER
+      const sent = await this.sendKey(224, 3); // KEYCODE_WAKEUP, RemoteDirection.SHORT
+      if (sent) {
+        this.powerFallbackTimer = setTimeout(() => {
+          this.powerFallbackTimer = undefined;
+          if (this.isConnected && !this.isPowerOnState) {
+            void this.sendKey(26, 3); // Fallback KEYCODE_POWER, RemoteDirection.SHORT
+          }
+        }, 600);
+      }
+      return sent;
     } catch {
       return false;
     }
@@ -143,8 +161,21 @@ export class AndroidTVClient extends EventEmitter {
     if (!this.isConnected) {
       return false;
     }
+    if (this.powerFallbackTimer) {
+      clearTimeout(this.powerFallbackTimer);
+      this.powerFallbackTimer = undefined;
+    }
     try {
-      return await this.sendKey(26); // KEYCODE_POWER
+      const sent = await this.sendKey(223, 3); // KEYCODE_SLEEP, RemoteDirection.SHORT
+      if (sent) {
+        this.powerFallbackTimer = setTimeout(() => {
+          this.powerFallbackTimer = undefined;
+          if (this.isConnected && this.isPowerOnState) {
+            void this.sendKey(26, 3); // Fallback KEYCODE_POWER, RemoteDirection.SHORT
+          }
+        }, 600);
+      }
+      return sent;
     } catch {
       return false;
     }
@@ -159,7 +190,7 @@ export class AndroidTVClient extends EventEmitter {
     return this.sendKey(RemoteKeyCode.KEYCODE_MUTE);
   }
 
-  async sendKey(keyCode: number): Promise<boolean> {
+  async sendKey(keyCode: number, direction?: number): Promise<boolean> {
     if (!this.isConnected) {
       return false;
     }
@@ -169,12 +200,16 @@ export class AndroidTVClient extends EventEmitter {
       return false;
     }
     try {
-      this.remote.sendKey(keyCode, 1); // RemoteDirection.START_LONG
-      setTimeout(() => {
-        try {
-          this.remote.sendKey(keyCode, 2); // RemoteDirection.END_LONG
-        } catch { /* ignore */ }
-      }, 100);
+      if (direction !== undefined) {
+        this.remote.sendKey(keyCode, direction);
+      } else {
+        this.remote.sendKey(keyCode, 1); // RemoteDirection.START_LONG
+        setTimeout(() => {
+          try {
+            this.remote.sendKey(keyCode, 2); // RemoteDirection.END_LONG
+          } catch { /* ignore */ }
+        }, 100);
+      }
       return true;
     } catch {
       return false;

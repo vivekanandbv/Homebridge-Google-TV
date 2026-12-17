@@ -106,6 +106,7 @@ export class TelevisionAccessory {
   private lastPlaybackLogTime = 0;
   private configuredInputList: ConfiguredInputItem[] = [];
   private deviceConfig: any = {};
+  private castWakeTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly platform: ADBCastPlatform,
@@ -153,7 +154,7 @@ export class TelevisionAccessory {
     });
 
     this.androidTVClient.on('unpaired', () => {
-      this.platform.log.warn(`[AndroidTVClient] Remote certificate rejected on ${ip}. Falling back to ADB for button & power controls.`);
+      this.platform.log.warn(`[AndroidTVClient] Remote certificate rejected on ${this.androidTVClient.ip}. Falling back to ADB for button & power controls.`);
     });
 
     this.castClient.on('error', (err) => {
@@ -161,7 +162,7 @@ export class TelevisionAccessory {
     });
 
     this.androidTVClient.on('ready', () => {
-      this.platform.log.info(`[AndroidTV] Successfully paired and connected to ${ip}`);
+      this.platform.log.info(`[AndroidTV] Successfully paired and connected to ${this.androidTVClient.ip}`);
     });
 
     this.androidTVClient.on('powered', (powered: boolean) => {
@@ -204,7 +205,13 @@ export class TelevisionAccessory {
       .onSet(async (value) => {
         this.platform.log.info(`[TV Power] Set Active -> ${value === 1 ? 'ON' : 'OFF'}`);
         const turnOn = value === 1;
+        const wasPowerOn = this.isPowerOn;
         let commandSent = false;
+
+        if (!turnOn && this.castWakeTimer) {
+          clearTimeout(this.castWakeTimer);
+          this.castWakeTimer = undefined;
+        }
 
         if (this.androidTVClient.isRemoteConnected) {
           try {
@@ -227,8 +234,26 @@ export class TelevisionAccessory {
           }
         }
 
+        // Assert HDMI-CEC One Touch Play via Cast when turning ON from standby
+        if (turnOn && !wasPowerOn && this.castClient.isConnected) {
+          if (this.castWakeTimer) {
+            clearTimeout(this.castWakeTimer);
+            this.castWakeTimer = undefined;
+          }
+          try {
+            void this.castClient.powerOn();
+            commandSent = true;
+            this.castWakeTimer = setTimeout(() => {
+              this.castWakeTimer = undefined;
+              void this.castClient.powerOff();
+            }, 1500);
+          } catch (e: any) {
+            this.platform.log.debug(`[TV Power] Cast CEC wake failed: ${e?.message || e}`);
+          }
+        }
+
         if (!commandSent) {
-          this.platform.log.warn('[TV Power] TV is unreachable (neither Remote nor ADB responded). Reverting power switch in HomeKit.');
+          this.platform.log.warn('[TV Power] TV is unreachable (neither Remote, ADB, nor Cast responded). Reverting power switch in HomeKit.');
           this.isPowerOn = false;
           setTimeout(() => {
             this.tvService.updateCharacteristic(this.platform.Characteristic.Active, 0);

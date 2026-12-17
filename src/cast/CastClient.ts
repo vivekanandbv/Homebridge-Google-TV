@@ -91,31 +91,43 @@ export class CastClient extends EventEmitter {
 
   async powerOn() {
     try {
-      if (!this.client) {
+      if (!this.client || !this.isConnected) {
         return;
       }
       // Launching an app wakes up the TV via HDMI-CEC
-      await DefaultMediaApp.launchAndJoin({ client: this.client });
+      const res = await DefaultMediaApp.launchAndJoin({ client: this.client });
+      const unwrapped = res?.unwrapWithErr();
+      if (unwrapped?.isOk && unwrapped.value) {
+        try {
+          unwrapped.value.dispose();
+        } catch { /* ignore */ }
+      }
     } catch (e) {
       console.error('[CastClient] Failed to power on via Cast:', e);
     }
   }
 
   async powerOff() {
+    let controller: any = null;
     try {
       if (!this.client || !this.isConnected) {
         return;
       }
-      const controller = ReceiverController.createReceiver({ client: this.client });
+      controller = ReceiverController.createReceiver({ client: this.client });
       const statusRes = await controller.getStatus();
       const status = statusRes.unwrapAndThrow();
       const sessionId = status.applications?.[0]?.sessionId;
       if (sessionId) {
         await controller.stop(sessionId);
       }
-      controller.dispose();
     } catch {
       // Ignored during normal power-off
+    } finally {
+      if (controller) {
+        try {
+          controller.dispose();
+        } catch { /* ignore */ }
+      }
     }
   }
 
