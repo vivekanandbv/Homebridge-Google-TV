@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.5] - 2026-12-24
+
+### Fixed
+- **`AndroidTVClient` Power Sequencing & Socket State Checks**:
+  - Updated `AndroidTVClient.powerOff()` to send `KEYCODE_POWER` (`26`, direction `3`) first when `isPowerOnState` is `true` so Android TV triggers HDMI-CEC `<Standby>` to turn off the physical TV alongside Chromecast, falling back to `KEYCODE_SLEEP` (`223`, direction `3`) after `2000ms` only if still awake (or directly when already asleep).
+  - Updated `AndroidTVClient.powerOn()` to extend the conditional `KEYCODE_POWER` (`26`, direction `3`) fallback timer from `600ms` to `2000ms` after `KEYCODE_WAKEUP` (`224`, direction `3`), preventing premature toggle-off when `remoteStart` confirmation takes more than `600ms`.
+  - Updated `AndroidTVClient.sendKey()` to reject writes when `tlsClient.connecting` is `true`, allowing immediate ADB/Cast fallback during reconnect handshakes.
+- **`CastClient` IP Hot-Swap & HDMI-CEC Standby Wake**:
+  - Added `CastClient.updateIp(newIp)` and called it in `TelevisionAccessory.updateIpAndPort()` so `PersistentClient` tears down stale connections and reconnects cleanly after DHCP IP changes.
+  - Updated `CastClient.powerOff(onlyAppId?)` and `TelevisionAccessory` standby wake handling (`wasTvAwake`, `1500ms` on-demand connect timeout guard, `2000ms` cleanup timer) so HDMI-CEC One Touch Play reliably wakes the TV without stopping active streaming apps.
+
 ## [1.2.4] - 2026-12-17
 
 ### Fixed

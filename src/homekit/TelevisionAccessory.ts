@@ -205,7 +205,7 @@ export class TelevisionAccessory {
       .onSet(async (value) => {
         this.platform.log.info(`[TV Power] Set Active -> ${value === 1 ? 'ON' : 'OFF'}`);
         const turnOn = value === 1;
-        const wasPowerOn = this.isPowerOn;
+        const wasTvAwake = this.androidTVClient.isRemoteConnected ? this.androidTVClient.isPowerOn : this.isPowerOn;
         let commandSent = false;
 
         if (!turnOn && this.castWakeTimer) {
@@ -235,18 +235,27 @@ export class TelevisionAccessory {
         }
 
         // Assert HDMI-CEC One Touch Play via Cast when turning ON from standby
-        if (turnOn && !wasPowerOn && this.castClient.isConnected) {
+        if (turnOn && !wasTvAwake) {
           if (this.castWakeTimer) {
             clearTimeout(this.castWakeTimer);
             this.castWakeTimer = undefined;
           }
           try {
-            void this.castClient.powerOn();
-            commandSent = true;
-            this.castWakeTimer = setTimeout(() => {
-              this.castWakeTimer = undefined;
-              void this.castClient.powerOff();
-            }, 1500);
+            if (!this.castClient.isConnected) {
+              await Promise.race([
+                this.castClient.connect(),
+                new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+              ]).catch(() => {});
+            }
+            if (this.castClient.isConnected) {
+              this.platform.log.info(`[TV Power] Asserting HDMI-CEC wake via Cast (${this.castClient.ip})`);
+              void this.castClient.powerOn();
+              commandSent = true;
+              this.castWakeTimer = setTimeout(() => {
+                this.castWakeTimer = undefined;
+                void this.castClient.powerOff('CC1AD845');
+              }, 2000);
+            }
           } catch (e: any) {
             this.platform.log.debug(`[TV Power] Cast CEC wake failed: ${e?.message || e}`);
           }
@@ -701,7 +710,7 @@ export class TelevisionAccessory {
     }
 
     // Update Clients
-    this.castClient.ip = newIp;
+    this.castClient.updateIp(newIp);
     this.androidTVClient.updateIp(newIp);
     if (this.adbClient) {
       this.adbClient.ip = newIp;

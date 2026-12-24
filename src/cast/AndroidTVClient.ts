@@ -144,12 +144,13 @@ export class AndroidTVClient extends EventEmitter {
     try {
       const sent = await this.sendKey(224, 3); // KEYCODE_WAKEUP, RemoteDirection.SHORT
       if (sent) {
+        // Wait 2000ms for Chromecast wake/remoteStart before toggling KEYCODE_POWER
         this.powerFallbackTimer = setTimeout(() => {
           this.powerFallbackTimer = undefined;
           if (this.isConnected && !this.isPowerOnState) {
             void this.sendKey(26, 3); // Fallback KEYCODE_POWER, RemoteDirection.SHORT
           }
-        }, 600);
+        }, 2000);
       }
       return sent;
     } catch {
@@ -166,14 +167,20 @@ export class AndroidTVClient extends EventEmitter {
       this.powerFallbackTimer = undefined;
     }
     try {
-      const sent = await this.sendKey(223, 3); // KEYCODE_SLEEP, RemoteDirection.SHORT
+      if (!this.isPowerOnState) {
+        // Already asleep: send non-toggling KEYCODE_SLEEP so we never wake an off TV
+        return await this.sendKey(223, 3);
+      }
+
+      // Send KEYCODE_POWER (26) first so Android TV triggers HDMI-CEC <Standby> to turn off the TV
+      const sent = await this.sendKey(26, 3);
       if (sent) {
         this.powerFallbackTimer = setTimeout(() => {
           this.powerFallbackTimer = undefined;
           if (this.isConnected && this.isPowerOnState) {
-            void this.sendKey(26, 3); // Fallback KEYCODE_POWER, RemoteDirection.SHORT
+            void this.sendKey(223, 3); // Fallback KEYCODE_SLEEP if still awake
           }
-        }, 600);
+        }, 2000);
       }
       return sent;
     } catch {
@@ -195,8 +202,10 @@ export class AndroidTVClient extends EventEmitter {
       return false;
     }
     const tlsClient = this.remote?.remoteManager?.client;
-    if (tlsClient && (tlsClient.destroyed || !tlsClient.writable)) {
-      this.isConnected = false;
+    if (tlsClient && (tlsClient.destroyed || !tlsClient.writable || tlsClient.connecting)) {
+      if (tlsClient.destroyed) {
+        this.isConnected = false;
+      }
       return false;
     }
     try {

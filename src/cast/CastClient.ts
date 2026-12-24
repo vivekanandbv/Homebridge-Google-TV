@@ -14,30 +14,57 @@ export class CastClient extends EventEmitter {
   constructor(ip: string) {
     super();
     this.ip = ip;
-    this.client = new PersistentClient({ host: ip, retryDelay: 5000, timeout: 5000 });
-    
-    this.client.on('connect', async () => {
+    this.client = this.createPersistentClient(ip);
+
+    // Start 15s Heartbeat Ping to prevent Chromecast idle TLS socket timeout in sleep/standby
+    this.startHeartbeat();
+  }
+
+  private createPersistentClient(ip: string): PersistentClient {
+    const client = new PersistentClient({ host: ip, retryDelay: 5000, timeout: 5000 });
+
+    client.on('connect', async () => {
       this.isConnected = true;
       try {
-        this.platform = await createPlatform(this.client);
+        this.platform = await createPlatform(client);
       } catch {
         // Platform re-creation will retry on next command
       }
       this.emit('connect');
     });
 
-    this.client.on('close', () => {
+    client.on('close', () => {
       this.isConnected = false;
       this.emit('close');
     });
 
-    this.client.on('error', (err) => {
+    client.on('error', (err) => {
       this.isConnected = false;
       this.emit('error', err);
     });
 
-    // Start 15s Heartbeat Ping to prevent Chromecast idle TLS socket timeout in sleep/standby
-    this.startHeartbeat();
+    return client;
+  }
+
+  updateIp(newIp: string) {
+    if (this.ip === newIp) {
+      return;
+    }
+    this.ip = newIp;
+    this.isConnected = false;
+    if (this.platform) {
+      try {
+        this.platform.close();
+      } catch { /* ignore */ }
+      this.platform = undefined;
+    }
+    if (this.client) {
+      try {
+        this.client.removeAllListeners();
+        this.client.close();
+      } catch { /* ignore */ }
+    }
+    this.client = this.createPersistentClient(newIp);
   }
 
   private startHeartbeat() {
@@ -82,6 +109,7 @@ export class CastClient extends EventEmitter {
       try {
         this.platform.close();
       } catch { /* ignore */ }
+      this.platform = undefined;
     }
     try {
       this.client.close();
@@ -89,25 +117,28 @@ export class CastClient extends EventEmitter {
     this.isConnected = false;
   }
 
-  async powerOn() {
+  async powerOn(): Promise<boolean> {
     try {
       if (!this.client || !this.isConnected) {
-        return;
+        return false;
       }
-      // Launching an app wakes up the TV via HDMI-CEC
+      // Launching DefaultMediaApp triggers HDMI-CEC One Touch Play on Chromecast
       const res = await DefaultMediaApp.launchAndJoin({ client: this.client });
       const unwrapped = res?.unwrapWithErr();
       if (unwrapped?.isOk && unwrapped.value) {
         try {
           unwrapped.value.dispose();
         } catch { /* ignore */ }
+        return true;
       }
+      return false;
     } catch (e) {
       console.error('[CastClient] Failed to power on via Cast:', e);
+      return false;
     }
   }
 
-  async powerOff() {
+  async powerOff(onlyAppId?: string) {
     let controller: any = null;
     try {
       if (!this.client || !this.isConnected) {
@@ -116,9 +147,9 @@ export class CastClient extends EventEmitter {
       controller = ReceiverController.createReceiver({ client: this.client });
       const statusRes = await controller.getStatus();
       const status = statusRes.unwrapAndThrow();
-      const sessionId = status.applications?.[0]?.sessionId;
-      if (sessionId) {
-        await controller.stop(sessionId);
+      const app = status.applications?.[0];
+      if (app?.sessionId && (!onlyAppId || app.appId === onlyAppId)) {
+        await controller.stop(app.sessionId);
       }
     } catch {
       // Ignored during normal power-off
